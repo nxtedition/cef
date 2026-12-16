@@ -879,7 +879,10 @@ void CefFrameImpl::DeliverVideoFrame(
     callback->OnRelease(Result::kImportFailed, {});
     return;
   }
-  auto imported = sii->ImportSharedImage(std::move(image));
+  // As in Chromium's VideoFrame Mojo traits, borrow the exported mailbox.
+  // The remote keeps the browser's image alive until the last media frame
+  // goes away. No deferred AddReference can race a close without GPU use.
+  auto imported = gpu::ClientSharedImage::ImportUnowned(std::move(image));
   if (!imported || imported->is_software() ||
       !imported->creation_sync_token().HasData()) {
     callback->OnRelease(Result::kImportFailed, {});
@@ -895,15 +898,14 @@ void CefFrameImpl::DeliverVideoFrame(
   }
   video->metadata().read_lock_fences_enabled = true;
   // A clone (including one transferred to a worker) shares the media frame.
-  // Its last reference may disappear on any thread. Keep the owning import
-  // alive even when WrapSharedImage creates an unowned client image.
+  // Its last reference may disappear on any thread. Send release tokens
+  // back on the renderer sequence that owns the remote.
   auto outcome =
       base::MakeRefCounted<base::RefCountedData<Result>>(Result::kImportFailed);
   video->SetReleaseMailboxCB(base::BindPostTaskToCurrentDefault(base::BindOnce(
       [](mojo::Remote<cef::mojom::VideoFrameRelease> reply,
          scoped_refptr<base::RefCountedData<Result>> outcome,
          scoped_refptr<gpu::SharedImageInterface> sii,
-         scoped_refptr<gpu::ClientSharedImage> owner,
          scoped_refptr<gpu::ClientSharedImage> used,
          const gpu::SyncToken& release, bool lost) {
         if (lost || sii->IsLost()) {
@@ -917,15 +919,13 @@ void CefFrameImpl::DeliverVideoFrame(
             reply->OnRelease(Result::kFailed, {});
             return;
           }
-          sii->WaitSyncToken(token);
         }
-        owner->UpdateDestructionSyncToken(sii->GenUnverifiedSyncToken());
         TRACE_EVENT("gpu", "CEF.SharedVideoFrame.Release", "tokens",
                     tokens.size());
         reply->OnRelease(sii->IsLost() ? Result::kFailed : outcome->data,
                          tokens);
       },
-      std::move(callback), outcome, sii, imported, video->shared_image())));
+      std::move(callback), outcome, sii, video->shared_image())));
 
   auto* isolate = GetFrameIsolate(frame_);
   v8::HandleScope handles(isolate);

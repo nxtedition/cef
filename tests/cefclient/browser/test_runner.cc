@@ -71,7 +71,6 @@ class VideoQuery final : public CefMessageRouterBrowserSide::Handler {
     }
     CefSharedVideoStreamSettings settings;
     settings.stream_id = 1;
-    settings.max_pending_frames = 8;
     auto stream = frame->CreateSharedVideoStream(settings);
     if (!stream) {
       callback->Failure(2, "Cannot create shared video stream");
@@ -80,6 +79,7 @@ class VideoQuery final : public CefMessageRouterBrowserSide::Handler {
     auto descriptor = pattern->descriptor();
     descriptor.frame_id = 42;
     const auto result = stream->SendFrame(descriptor, new Completion(callback));
+    stream->Close();  // This one-shot stream will drain asynchronously.
     if (result != CEF_SHARED_VIDEO_SUBMIT_ACCEPTED) {
       callback->Failure(3, "Shared video frame rejected (result " +
                                std::to_string(result) + ")");

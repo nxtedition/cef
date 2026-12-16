@@ -16,7 +16,7 @@ namespace client {
 // One-shot GPU producer shared by cefclient and ceftests.
 class VideoPattern {
  public:
-  static std::unique_ptr<VideoPattern> Create();
+  static std::unique_ptr<VideoPattern> Create(int width = 128, int height = 64);
   ~VideoPattern();
   VideoPattern(const VideoPattern&) = delete;
   VideoPattern& operator=(const VideoPattern&) = delete;

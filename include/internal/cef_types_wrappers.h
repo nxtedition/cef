@@ -665,7 +665,7 @@ struct CefSharedVideoStreamSettingsTraits
     : public CefStructBaseSimpleTraits<cef_shared_video_stream_settings_t> {
   static void init(struct_type* s) {
     s->size = sizeof(struct_type);
-    s->max_pending_frames = 3;
+    s->max_pending_frames = 8;
   }
 };
 

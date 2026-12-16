@@ -97,7 +97,7 @@ bool Draw(const gl::Api* api,
 
 }  // namespace
 
-std::unique_ptr<VideoPattern> VideoPattern::Create() {
+std::unique_ptr<VideoPattern> VideoPattern::Create(int width, int height) {
   const auto* api = gl::GetApi();
   if (!api || api->eglGetCurrentContext()) {
     return nullptr;
@@ -110,8 +110,8 @@ std::unique_ptr<VideoPattern> VideoPattern::Create() {
   }
   auto result = std::unique_ptr<VideoPattern>(new VideoPattern);
   auto& d = result->descriptor_;
-  d.width = 128;
-  d.height = 64;
+  d.width = width;
+  d.height = height;
   d.timestamp_us = 1234567;
   d.format = CEF_SHARED_VIDEO_FORMAT_BGRA8;
   d.color_space = CEF_SHARED_VIDEO_COLOR_SPACE_SRGB;

@@ -784,8 +784,11 @@ typedef enum {
 ///
 typedef enum {
   CEF_SHARED_VIDEO_SUBMIT_ACCEPTED = 0,
-  /// The stream's pending frame limit or browser byte budget was reached.
-  CEF_SHARED_VIDEO_SUBMIT_BACKPRESSURE,
+  /// No free pending frame slots in this stream.
+  CEF_SHARED_VIDEO_SUBMIT_STREAM_BACKPRESSURE,
+  /// The full DMA-BUF allocation exceeds the remaining browser byte budget.
+  CEF_SHARED_VIDEO_SUBMIT_BROWSER_BACKPRESSURE,
+  CEF_SHARED_VIDEO_SUBMIT_STREAM_CLOSED,
   CEF_SHARED_VIDEO_SUBMIT_INVALID_DESCRIPTOR,
   /// Unsupported pixel format, color space or calling context.
   CEF_SHARED_VIDEO_SUBMIT_UNSUPPORTED,
@@ -805,7 +808,7 @@ typedef struct _cef_shared_video_stream_settings_t {
   ///
   uint64_t stream_id;
   ///
-  /// Positive maximum number of outstanding frames. Defaults to 3 in C++.
+  /// Positive maximum number of outstanding frames. Defaults to 8 in C++.
   ///
   uint32_t max_pending_frames;
 } cef_shared_video_stream_settings_t;

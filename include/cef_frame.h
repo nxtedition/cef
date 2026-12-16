@@ -58,7 +58,9 @@ class CefV8Context;
 class CefSharedVideoFrameCallback : public virtual CefBaseRefCounted {
  public:
   ///
-  /// Called once asynchronously on the browser UI thread. Only write to the
+  /// Called once asynchronously on the browser UI thread after returning the
+  /// stream slot and browser byte budget. Completions may arrive out of
+  /// order. It is safe to submit from this callback. Only write to the
   /// allocation again if |safe_to_reuse| is true. Otherwise retire it, even
   /// if the renderer or GPU process has exited.
   ///
@@ -68,8 +70,10 @@ class CefSharedVideoFrameCallback : public virtual CefBaseRefCounted {
 };
 
 ///
-/// A document-bound stream of Linux BGRA8 sRGB DMA-BUFs. Frames are
-/// imported on demand and may arrive out of order.
+/// A document-bound stream of Linux BGRA8 sRGB DMA-BUFs. Imports run on
+/// demand. Delivery follows submission order within each stream, skipping
+/// failed frames. Ordering across streams is unspecified. Neither frame IDs
+/// nor timestamps affect delivery order.
 ///
 /*--cef(source=library,added=experimental)--*/
 class CefSharedVideoStream : public virtual CefBaseRefCounted {
@@ -86,6 +90,15 @@ class CefSharedVideoStream : public virtual CefBaseRefCounted {
   virtual cef_shared_video_frame_submit_result_t SendFrame(
       const CefSharedVideoFrameDescriptor& descriptor,
       CefRefPtr<CefSharedVideoFrameCallback> callback) = 0;
+
+  ///
+  /// Stop accepting submissions on the browser UI thread. Idempotent.
+  /// Accepted frames continue through delivery and completion. The stream ID
+  /// becomes available once all pending submissions finish, even if the
+  /// closed stream is retained. Releasing the last reference also closes it.
+  ///
+  /*--cef()--*/
+  virtual void Close() = 0;
 };
 #endif
 
@@ -300,9 +313,10 @@ class CefFrame : public virtual CefBaseRefCounted {
   ///
   /// Create a shared video stream for the current active document on the
   /// browser UI thread. Returns nullptr for unsupported platforms, invalid
-  /// settings or targets, or if the stream ID is still in use. A stream
-  /// remains registered until it and all pending submissions are released.
-  /// Cross-document navigation invalidates the stream permanently.
+  /// settings or targets, or if the stream ID is still in use. Fragment
+  /// changes and history.pushState preserve the stream. Document replacement
+  /// (including reload) and renderer loss invalidate it permanently. A new
+  /// document may reuse the ID immediately.
   ///
   /*--cef(added=experimental)--*/
   virtual CefRefPtr<CefSharedVideoStream> CreateSharedVideoStream(

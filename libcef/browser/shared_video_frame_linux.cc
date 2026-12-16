@@ -12,11 +12,13 @@
 #include <sys/vfs.h>
 
 #include <algorithm>
+#include <deque>
 #include <limits>
 #include <utility>
 
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/task/single_thread_task_runner.h"
@@ -35,7 +37,7 @@
 #include "gpu/command_buffer/client/shared_image_interface.h"
 #include "gpu/ipc/client/gpu_channel_host.h"
 #include "media/base/limits.h"
-#include "mojo/public/cpp/bindings/receiver.h"
+#include "mojo/public/cpp/bindings/self_owned_receiver.h"
 #include "services/viz/public/cpp/gpu/context_provider_command_buffer.h"
 #include "ui/gfx/gpu_memory_buffer_handle.h"
 #include "ui/gfx/native_pixmap_handle.h"
@@ -70,6 +72,54 @@ bool ValidLayout(const CefSharedVideoFrameDescriptor& d) {
          d.timestamp_us != std::numeric_limits<int64_t>::max();
 }
 
+// The renderer borrows the mailbox. A clone transferred to another context
+// can outlive the originating document and its queue. Tie the backing to the
+// release pipe, independently of the weak submission callback.
+class ImageLease final : public cef::mojom::VideoFrameRelease {
+ public:
+  using Callback =
+      base::OnceCallback<void(Result, const std::vector<gpu::SyncToken>&)>;
+
+  ImageLease(scoped_refptr<gpu::ClientSharedImage> image,
+             scoped_refptr<gpu::SharedImageInterface> sii,
+             Callback callback)
+      : image_(std::move(image)),
+        sii_(std::move(sii)),
+        callback_(std::move(callback)) {}
+
+  ~ImageLease() override {
+    if (callback_) {
+      std::move(callback_).Run(Result::kDocumentLost, {});
+    }
+  }
+
+  void OnRelease(Result result,
+                 const std::vector<gpu::SyncToken>& tokens) override {
+    if (!callback_) {
+      return;
+    }
+    // Even when the document was replaced, order destruction after reads.
+    // The live submission additionally waits for physical GPU completion.
+    if (!sii_->IsLost()) {
+      for (const auto& token : tokens) {
+        if (!token.HasData() || !token.verified_flush()) {
+          result = Result::kFailed;
+          break;
+        }
+        sii_->WaitSyncToken(token);
+      }
+    }
+    std::move(callback_).Run(result, tokens);
+    image_.reset();
+    sii_.reset();
+  }
+
+ private:
+  scoped_refptr<gpu::ClientSharedImage> image_;
+  scoped_refptr<gpu::SharedImageInterface> sii_;
+  Callback callback_;
+};
+
 }  // namespace
 
 // The queue owns pending submissions. Each submission keeps its stream
@@ -83,10 +133,12 @@ class CefSharedVideoFrameQueue::Stream final : public CefSharedVideoStream {
         id_(settings.stream_id),
         limit_(settings.max_pending_frames) {}
 
-  ~Stream() override {
-    if (queue_) {
-      queue_->stream_ids_.erase(id_);
-    }
+  ~Stream() override { Close(); }
+
+  void Close() override {
+    CEF_REQUIRE_UIT_RETURN_VOID();
+    closed_ = true;
+    MaybeUnregister();
   }
 
   cef_shared_video_frame_submit_result_t SendFrame(
@@ -95,7 +147,19 @@ class CefSharedVideoFrameQueue::Stream final : public CefSharedVideoStream {
 
  private:
   friend class Submission;
-  const base::WeakPtr<CefSharedVideoFrameQueue> queue_;
+
+  void MaybeUnregister() {
+    if (closed_ && !pending_ && queue_) {
+      queue_->stream_ids_.erase(id_);
+      queue_.reset();
+    }
+  }
+
+  void Drain();
+
+  base::WeakPtr<CefSharedVideoFrameQueue> queue_;
+  std::deque<raw_ptr<Submission>> waiting_;
+  bool closed_ = false;
   const uint64_t id_;
   const uint32_t limit_;
   uint32_t pending_ = 0;
@@ -103,8 +167,7 @@ class CefSharedVideoFrameQueue::Stream final : public CefSharedVideoStream {
   IMPLEMENT_REFCOUNTING_DELETE_ON_UIT(Stream);
 };
 
-class CefSharedVideoFrameQueue::Submission final
-    : public cef::mojom::VideoFrameRelease {
+class CefSharedVideoFrameQueue::Submission {
  public:
   Submission(CefSharedVideoFrameQueue& queue,
              CefRefPtr<Stream> stream,
@@ -124,12 +187,17 @@ class CefSharedVideoFrameQueue::Submission final
         callback_(std::move(callback)) {
     queue_->available_bytes_->data -= bytes_;
     ++stream_->pending_;
+    stream_->waiting_.push_back(this);
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&Submission::Acquire, weak_.GetWeakPtr()));
   }
 
-  ~Submission() override {
+  ~Submission() {
+    if (!delivered_) {
+      std::erase(stream_->waiting_, this);
+    }
     --stream_->pending_;
+    stream_->MaybeUnregister();
     queue_->available_bytes_->data += bytes_;
     if (query_ && !provider_->IsLost()) {
       provider_->ContextGL()->DeleteQueriesEXT(1, &query_);
@@ -142,6 +210,8 @@ class CefSharedVideoFrameQueue::Submission final
   }
 
  private:
+  friend class Stream;
+
   void Acquire() {
     if (!queue_->Target()) {
       return Finish(CEF_SHARED_VIDEO_DOCUMENT_LOST);
@@ -275,8 +345,7 @@ class CefSharedVideoFrameQueue::Submission final
       return Finish(importing ? CEF_SHARED_VIDEO_IMPORT_FAILED
                               : CEF_SHARED_VIDEO_FAILED);
     }
-    auto* host = queue_->Target();
-    if (!host) {
+    if (!queue_->Target()) {
       return Finish(CEF_SHARED_VIDEO_DOCUMENT_LOST);
     }
     if (!importing) {
@@ -284,18 +353,25 @@ class CefSharedVideoFrameQueue::Submission final
     }
     // A retained JS clone may legitimately outlive any GPU operation timeout.
     deadline_ = base::TimeTicks::Max();
-    (*queue_->remote_)
-        ->DeliverVideoFrame(host->GetDocumentToken(), image_->Export(),
-                            stream_->id_, frame_id_, timestamp_,
-                            release_.BindNewPipeAndPassRemote());
-    release_.set_disconnect_handler(
-        base::BindOnce(&Submission::Finish, weak_.GetWeakPtr(),
-                       CEF_SHARED_VIDEO_DOCUMENT_LOST, false));
+    ready_ = true;
+    stream_->Drain();
   }
 
-  void OnRelease(Result result,
-                 const std::vector<gpu::SyncToken>& releases) override {
-    release_.reset();
+  void Deliver(content::RenderFrameHost& host) {
+    delivered_ = true;
+    mojo::PendingRemote<cef::mojom::VideoFrameRelease> release;
+    mojo::MakeSelfOwnedReceiver(
+        std::make_unique<ImageLease>(
+            image_, provider_->SharedImageInterface(),
+            base::BindOnce(&Submission::OnRelease, weak_.GetWeakPtr())),
+        release.InitWithNewPipeAndPassReceiver());
+    (*queue_->remote_)
+        ->DeliverVideoFrame(host.GetDocumentToken(), image_->Export(),
+                            stream_->id_, frame_id_, timestamp_,
+                            std::move(release));
+  }
+
+  void OnRelease(Result result, const std::vector<gpu::SyncToken>& releases) {
     if (result == Result::kDocumentLost || !queue_->Target()) {
       return Finish(CEF_SHARED_VIDEO_DOCUMENT_LOST);
     }
@@ -328,9 +404,14 @@ class CefSharedVideoFrameQueue::Submission final
 
   void Finish(cef_shared_video_frame_status_t status, bool safe = false) {
     Notify(status, safe);
+    // A failed import may have been holding up later, already ready frames.
+    CefRefPtr<Stream> resume = delivered_ ? nullptr : stream_;
     auto& pending = queue_->pending_;
     pending.erase(
         std::ranges::find(pending, this, &std::unique_ptr<Submission>::get));
+    if (resume) {
+      resume->Drain();
+    }
   }
 
   const raw_ref<CefSharedVideoFrameQueue> queue_;
@@ -342,16 +423,31 @@ class CefSharedVideoFrameQueue::Submission final
   const gfx::Size size_;
   const int64_t timestamp_;
   CefRefPtr<CefSharedVideoFrameCallback> callback_;
-  mojo::Receiver<cef::mojom::VideoFrameRelease> release_{this};
   base::OneShotTimer timer_;
   base::TimeTicks deadline_ = base::TimeTicks::Now() + base::Seconds(30);
   scoped_refptr<viz::ContextProviderCommandBuffer> provider_;
   scoped_refptr<gpu::ClientSharedImage> image_;
   std::unique_ptr<gpu::SharedImageTexture> texture_;
+  bool ready_ = false;
+  bool delivered_ = false;
   GLuint query_ = 0;
   cef_shared_video_frame_status_t status_ = CEF_SHARED_VIDEO_FAILED;
   base::WeakPtrFactory<Submission> weak_{this};
 };
+
+// Imports and acquire fences run concurrently. Only IPC delivery is ordered.
+// Check() retires submissions whose document or GPU context was lost.
+void CefSharedVideoFrameQueue::Stream::Drain() {
+  auto* host = queue_ ? queue_->Target() : nullptr;
+  while (host && !waiting_.empty()) {
+    auto* next = waiting_.front().get();
+    if (!next->ready_ || next->provider_->IsLost()) {
+      break;
+    }
+    waiting_.pop_front();
+    next->Deliver(*host);
+  }
+}
 
 CefSharedVideoFrameQueue::CefSharedVideoFrameQueue(
     content::RenderFrameHost& host,
@@ -390,6 +486,9 @@ CefSharedVideoFrameQueue::Stream::SendFrame(
   if (!CEF_CURRENTLY_ON_UIT()) {
     return CEF_SHARED_VIDEO_SUBMIT_UNSUPPORTED;
   }
+  if (closed_) {
+    return CEF_SHARED_VIDEO_SUBMIT_STREAM_CLOSED;
+  }
   if (!queue_ || !queue_->Target()) {
     return CEF_SHARED_VIDEO_SUBMIT_DOCUMENT_LOST;
   }
@@ -404,7 +503,7 @@ CefSharedVideoFrameQueue::Stream::SendFrame(
     return CEF_SHARED_VIDEO_SUBMIT_INVALID_DESCRIPTOR;
   }
   if (pending_ >= limit_) {
-    return CEF_SHARED_VIDEO_SUBMIT_BACKPRESSURE;
+    return CEF_SHARED_VIDEO_SUBMIT_STREAM_BACKPRESSURE;
   }
   auto fd = Duplicate(d.dma_buf_fd);
   struct stat st;
@@ -425,7 +524,7 @@ CefSharedVideoFrameQueue::Stream::SendFrame(
   // region. Compare before subtracting so the byte count cannot wrap.
   const uint64_t bytes = st.st_size;
   if (bytes > queue_->available_bytes_->data) {
-    return CEF_SHARED_VIDEO_SUBMIT_BACKPRESSURE;
+    return CEF_SHARED_VIDEO_SUBMIT_BROWSER_BACKPRESSURE;
   }
   if (!content::GpuDataManager::GetInstance()->HardwareAccelerationEnabled() ||
       !content::GetGpuChannelEstablishFactory()) {
