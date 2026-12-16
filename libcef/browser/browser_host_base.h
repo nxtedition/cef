@@ -7,6 +7,7 @@
 #pragma once
 
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
 #include "base/observer_list.h"
 #include "base/synchronization/lock.h"
 #include "cef/include/cef_browser.h"
@@ -380,6 +381,11 @@ class CefBrowserHostBase : public CefBrowserHost,
   void OnBeforeClose();
   void OnBrowserDestroyed();
 
+#if BUILDFLAG(IS_LINUX)
+  // UI thread only. One byte budget shared by every document in this browser.
+  scoped_refptr<base::RefCountedData<uint64_t>> GetSharedVideoBytesAvailable();
+#endif
+
   // Thread-safe accessors.
   const CefBrowserSettings& settings() const { return settings_; }
   CefRefPtr<CefClient> client() const { return client_; }
@@ -481,6 +487,9 @@ class CefBrowserHostBase : public CefBrowserHost,
   int opener_id_ = 0;
 
   // Only accessed on the UI thread.
+#if BUILDFLAG(IS_LINUX)
+  scoped_refptr<base::RefCountedData<uint64_t>> shared_video_bytes_available_;
+#endif
   CefBrowserContentsDelegate contents_delegate_;
   CefRefPtr<CefUnresponsiveProcessCallback> unresponsive_process_callback_;
   raw_ptr<RenderViewContextMenuObserver> context_menu_observer_ = nullptr;

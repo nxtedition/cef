@@ -47,6 +47,8 @@ class ClientAppRenderer : public ClientApp, public CefRenderProcessHandler {
 #if defined(OS_LINUX) && CEF_API_ADDED(CEF_EXPERIMENTAL)
     virtual bool OnSharedVideoFrame(CefRefPtr<CefFrame> frame,
                                     CefRefPtr<CefV8Context> context,
+                                    uint64_t stream_id,
+                                    uint64_t frame_id,
                                     CefRefPtr<CefV8Value> value) {
       return false;
     }
@@ -101,6 +103,8 @@ class ClientAppRenderer : public ClientApp, public CefRenderProcessHandler {
   bool OnSharedVideoFrame(CefRefPtr<CefBrowser> browser,
                           CefRefPtr<CefFrame> frame,
                           CefRefPtr<CefV8Context> context,
+                          uint64_t stream_id,
+                          uint64_t frame_id,
                           CefRefPtr<CefV8Value> value) override;
 #endif
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser,

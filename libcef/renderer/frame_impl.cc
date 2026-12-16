@@ -851,12 +851,14 @@ void CefFrameImpl::SendSharedMemoryRegion(
 void CefFrameImpl::DeliverVideoFrame(
     const blink::DocumentToken& document,
     gpu::ExportedSharedImage image,
+    uint64_t stream_id,
+    uint64_t frame_id,
     int64_t timestamp_us,
     mojo::PendingRemote<cef::mojom::VideoFrameRelease> release) {
   using Result = cef::mojom::VideoFrameResult;
   mojo::Remote<cef::mojom::VideoFrameRelease> callback(std::move(release));
-  TRACE_EVENT("gpu", "CEF.SharedVideoFrame.Deliver", "timestamp_us",
-              timestamp_us);
+  TRACE_EVENT("gpu", "CEF.SharedVideoFrame.Deliver", "stream_id", stream_id,
+              "frame_id", frame_id, "timestamp_us", timestamp_us);
   // Do not queue this behind context creation. The next context may belong
   // to a different document in the same RenderFrame.
   if (!frame_ || !context_created_ || frame_->GetDocument().IsNull() ||
@@ -938,8 +940,8 @@ void CefFrameImpl::DeliverVideoFrame(
                                  v8::MicrotasksScope::kRunMicrotasks);
   blink_glue::WithVideoFrame(context, video, [&](v8::Local<v8::Value> value) {
     bool handled = handler->OnSharedVideoFrame(
-        browser_, this, new CefV8ContextImpl(isolate, context),
-        new CefV8ValueImpl(isolate, context, value));
+        browser_, this, new CefV8ContextImpl(isolate, context), stream_id,
+        frame_id, new CefV8ValueImpl(isolate, context, value));
     outcome->data = handled ? Result::kHandled : Result::kUnhandled;
     return handled;
   });

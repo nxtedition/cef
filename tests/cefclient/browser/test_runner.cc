@@ -67,9 +67,22 @@ class VideoQuery final : public CefMessageRouterBrowserSide::Handler {
     auto pattern = VideoPattern::Create();
     if (!pattern) {
       callback->Failure(1, "Cannot render BGRA8 with EGL and GBM");
-    } else if (!frame->SendSharedVideoFrame(pattern->descriptor(),
-                                            new Completion(callback))) {
-      callback->Failure(2, "Shared video frame rejected");
+      return true;
+    }
+    CefSharedVideoStreamSettings settings;
+    settings.stream_id = 1;
+    settings.max_pending_frames = 8;
+    auto stream = frame->CreateSharedVideoStream(settings);
+    if (!stream) {
+      callback->Failure(2, "Cannot create shared video stream");
+      return true;
+    }
+    auto descriptor = pattern->descriptor();
+    descriptor.frame_id = 42;
+    const auto result = stream->SendFrame(descriptor, new Completion(callback));
+    if (result != CEF_SHARED_VIDEO_SUBMIT_ACCEPTED) {
+      callback->Failure(3, "Shared video frame rejected (result " +
+                               std::to_string(result) + ")");
     }
     // The sample retires each allocation after submission. CEF holds its
     // own file descriptor until import.
@@ -85,7 +98,7 @@ class VideoQuery final : public CefMessageRouterBrowserSide::Handler {
       if (status == CEF_SHARED_VIDEO_HANDLED && safe) {
         callback_->Success("GPU reads finished. Safe to reuse.");
       } else {
-        callback_->Failure(3, "GPU import or delivery failed (status " +
+        callback_->Failure(4, "GPU import or delivery failed (status " +
                                   std::to_string(status) + ")");
       }
     }

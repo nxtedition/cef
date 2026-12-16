@@ -82,9 +82,12 @@ void ClientAppRenderer::OnFocusedNodeChanged(CefRefPtr<CefBrowser> browser,
 bool ClientAppRenderer::OnSharedVideoFrame(CefRefPtr<CefBrowser> browser,
                                            CefRefPtr<CefFrame> frame,
                                            CefRefPtr<CefV8Context> context,
+                                           uint64_t stream_id,
+                                           uint64_t frame_id,
                                            CefRefPtr<CefV8Value> value) {
   for (auto& delegate : delegates_) {
-    if (delegate->OnSharedVideoFrame(frame, context, value)) {
+    if (delegate->OnSharedVideoFrame(frame, context, stream_id, frame_id,
+                                     value)) {
       return true;
     }
   }

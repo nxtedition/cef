@@ -60,6 +60,8 @@ class ClientRenderDelegate : public ClientAppRenderer::Delegate {
 #if defined(OS_LINUX) && CEF_API_ADDED(CEF_EXPERIMENTAL)
   bool OnSharedVideoFrame(CefRefPtr<CefFrame> frame,
                           CefRefPtr<CefV8Context> context,
+                          uint64_t stream_id,
+                          uint64_t frame_id,
                           CefRefPtr<CefV8Value> value) override {
     if (!frame->IsMain() ||
         frame->GetURL() != "https://tests/shared_video_frame") {
@@ -69,7 +71,10 @@ class ClientRenderDelegate : public ClientAppRenderer::Delegate {
     if (!draw || !draw->IsFunction()) {
       return false;
     }
-    auto result = draw->ExecuteFunction(nullptr, {value});
+    // Decimal strings preserve all 64 bits, even above Number.MAX_SAFE_INTEGER.
+    auto result = draw->ExecuteFunction(
+        nullptr, {value, CefV8Value::CreateString(std::to_string(stream_id)),
+                  CefV8Value::CreateString(std::to_string(frame_id))});
     return result && result->IsBool() && result->GetBoolValue();
   }
 #endif

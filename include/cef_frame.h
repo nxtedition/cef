@@ -66,6 +66,27 @@ class CefSharedVideoFrameCallback : public virtual CefBaseRefCounted {
   virtual void OnComplete(cef_shared_video_frame_status_t status,
                           bool safe_to_reuse) = 0;
 };
+
+///
+/// A document-bound stream of Linux BGRA8 sRGB DMA-BUFs. Frames are
+/// imported on demand and may arrive out of order.
+///
+/*--cef(source=library,added=experimental)--*/
+class CefSharedVideoStream : public virtual CefBaseRefCounted {
+ public:
+  ///
+  /// Submit a frame on the browser UI thread. Rejection retains no resources
+  /// and does not invoke |callback|. On acceptance CEF has duplicated the
+  /// file descriptors and will invoke |callback| once, even if this stream
+  /// is released. Import or delivery can still fail asynchronously. If the
+  /// same allocation is submitted more than once, all submissions must
+  /// confirm safe reuse before it may be modified.
+  ///
+  /*--cef(default_retval=CEF_SHARED_VIDEO_SUBMIT_INVALID_DESCRIPTOR)--*/
+  virtual cef_shared_video_frame_submit_result_t SendFrame(
+      const CefSharedVideoFrameDescriptor& descriptor,
+      CefRefPtr<CefSharedVideoFrameCallback> callback) = 0;
+};
 #endif
 
 ///
@@ -277,19 +298,15 @@ class CefFrame : public virtual CefBaseRefCounted {
 
 #if CEF_API_ADDED(CEF_EXPERIMENTAL)
   ///
-  /// Submit a Linux BGRA8 sRGB DMA-BUF to the current active document from
-  /// the browser UI thread. Returns false for unsupported platforms, invalid
-  /// arguments or targets, or if three submissions are already outstanding
-  /// for this frame. In that case no resources are retained and |callback|
-  /// will not run. Otherwise the file descriptors have been duplicated and
-  /// |callback| will run once. Acceptance does not guarantee GPU import or
-  /// delivery. If the same allocation is submitted more than once, all
-  /// submissions must confirm safe reuse before it may be modified.
+  /// Create a shared video stream for the current active document on the
+  /// browser UI thread. Returns nullptr for unsupported platforms, invalid
+  /// settings or targets, or if the stream ID is still in use. A stream
+  /// remains registered until it and all pending submissions are released.
+  /// Cross-document navigation invalidates the stream permanently.
   ///
   /*--cef(added=experimental)--*/
-  virtual bool SendSharedVideoFrame(
-      const CefSharedVideoFrameDescriptor& descriptor,
-      CefRefPtr<CefSharedVideoFrameCallback> callback) = 0;
+  virtual CefRefPtr<CefSharedVideoStream> CreateSharedVideoStream(
+      const CefSharedVideoStreamSettings& settings) = 0;
 #endif
 };
 

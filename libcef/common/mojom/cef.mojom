@@ -84,7 +84,8 @@ interface RenderFrame {
   // No buffer handle is exported. Reply after the last media frame reference.
   [EnableIf=is_linux]
   DeliverVideoFrame(blink.mojom.DocumentToken document,
-                    gpu.mojom.ExportedSharedImage image, int64 timestamp_us,
+                    gpu.mojom.ExportedSharedImage image,
+                    uint64 stream_id, uint64 frame_id, int64 timestamp_us,
                     pending_remote<VideoFrameRelease> release);
 
   // Send a command.

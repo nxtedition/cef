@@ -1596,6 +1596,21 @@ int CefBrowserHostBase::browser_id() const {
   return browser_info_->browser_id();
 }
 
+#if BUILDFLAG(IS_LINUX)
+scoped_refptr<base::RefCountedData<uint64_t>>
+CefBrowserHostBase::GetSharedVideoBytesAvailable() {
+  CEF_REQUIRE_UIT_RETURN(nullptr);
+  if (!shared_video_bytes_available_) {
+    constexpr uint64_t kDefaultBudget = 256 * 1024 * 1024;
+    const auto bytes = settings_.shared_video_frame_budget_bytes;
+    shared_video_bytes_available_ =
+        base::MakeRefCounted<base::RefCountedData<uint64_t>>(
+            bytes ? bytes : kDefaultBudget);
+  }
+  return shared_video_bytes_available_;
+}
+#endif
+
 SkColor CefBrowserHostBase::GetBackgroundColor() const {
   // Don't use |platform_delegate_| because it's not thread-safe.
   return CefContext::Get()->GetBackgroundColor(

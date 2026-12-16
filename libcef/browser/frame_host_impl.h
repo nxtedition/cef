@@ -83,9 +83,8 @@ class CefFrameHostImpl : public CefFrame, public cef::mojom::BrowserFrame {
       CefRefPtr<CefURLRequestClient> client) override;
   void SendProcessMessage(CefProcessId target_process,
                           CefRefPtr<CefProcessMessage> message) override;
-  bool SendSharedVideoFrame(
-      const CefSharedVideoFrameDescriptor& descriptor,
-      CefRefPtr<CefSharedVideoFrameCallback> callback) override;
+  CefRefPtr<CefSharedVideoStream> CreateSharedVideoStream(
+      const CefSharedVideoStreamSettings& settings) override;
 
   void SetFocused(bool focused);
   void RefreshAttributes();

@@ -757,6 +757,13 @@ typedef struct _cef_browser_settings_t {
   /// CefBrowserHost::SetAxViewportCollapse.
   ///
   cef_state_t ax_viewport_collapse;
+
+  ///
+  /// Maximum total DMA-BUF bytes pending across all shared video streams in
+  /// this browser, including subframes. Zero selects 256 MiB. Each submission
+  /// counts the full allocation, even if the same buffer is submitted twice.
+  ///
+  uint64_t shared_video_frame_budget_bytes;
 #endif
 } cef_browser_settings_t;
 
@@ -770,6 +777,38 @@ typedef enum {
   CEF_SHARED_VIDEO_COLOR_SPACE_SRGB = 0,
   CEF_SHARED_VIDEO_COLOR_SPACE_NUM_VALUES,
 } cef_shared_video_color_space_t;
+
+///
+/// Immediate result of CefSharedVideoStream::SendFrame. Only an accepted
+/// submission triggers a completion callback.
+///
+typedef enum {
+  CEF_SHARED_VIDEO_SUBMIT_ACCEPTED = 0,
+  /// The stream's pending frame limit or browser byte budget was reached.
+  CEF_SHARED_VIDEO_SUBMIT_BACKPRESSURE,
+  CEF_SHARED_VIDEO_SUBMIT_INVALID_DESCRIPTOR,
+  /// Unsupported pixel format, color space or calling context.
+  CEF_SHARED_VIDEO_SUBMIT_UNSUPPORTED,
+  CEF_SHARED_VIDEO_SUBMIT_DOCUMENT_LOST,
+  /// Hardware acceleration is known to be unavailable at submission time.
+  CEF_SHARED_VIDEO_SUBMIT_GPU_UNAVAILABLE,
+  CEF_SHARED_VIDEO_SUBMIT_NUM_VALUES,
+} cef_shared_video_frame_submit_result_t;
+
+///
+/// Settings for a shared video stream in one document.
+///
+typedef struct _cef_shared_video_stream_settings_t {
+  size_t size;
+  ///
+  /// Opaque identifier unique among active streams in this document.
+  ///
+  uint64_t stream_id;
+  ///
+  /// Positive maximum number of outstanding frames. Defaults to 3 in C++.
+  ///
+  uint32_t max_pending_frames;
+} cef_shared_video_stream_settings_t;
 
 ///
 /// Result of an accepted shared video frame submission. Independently check
@@ -786,7 +825,7 @@ typedef enum {
 
 ///
 /// One top-left oriented Linux DMA-BUF plane. Both file descriptors are
-/// borrowed for the duration of SendSharedVideoFrame. The buffer must contain
+/// borrowed for the duration of SendFrame. The buffer must contain
 /// the complete image with initialized pixels and straight alpha.
 ///
 typedef struct _cef_shared_video_frame_descriptor_t {
@@ -807,6 +846,11 @@ typedef struct _cef_shared_video_frame_descriptor_t {
   int height;
   cef_shared_video_format_t format;
   cef_shared_video_color_space_t color_space;
+  ///
+  /// Opaque identifier passed to the renderer without ordering or uniqueness
+  /// constraints. Zero is valid for both frame and stream identifiers.
+  ///
+  uint64_t frame_id;
   ///
   /// WebCodecs presentation timestamp in microseconds. The minimum and
   /// maximum int64_t values are reserved.

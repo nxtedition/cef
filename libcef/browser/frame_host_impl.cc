@@ -274,23 +274,30 @@ CefRefPtr<CefURLRequest> CefFrameHostImpl::CreateURLRequest(
   return nullptr;
 }
 
-bool CefFrameHostImpl::SendSharedVideoFrame(
-    const CefSharedVideoFrameDescriptor& descriptor,
-    CefRefPtr<CefSharedVideoFrameCallback> callback) {
+CefRefPtr<CefSharedVideoStream> CefFrameHostImpl::CreateSharedVideoStream(
+    const CefSharedVideoStreamSettings& settings) {
 #if BUILDFLAG(IS_LINUX)
   if (!CEF_CURRENTLY_ON_UIT() || !CEF_API_IS_ADDED(CEF_EXPERIMENTAL) ||
-      !callback || !render_frame_host_ || !render_frame_host_->IsActive() ||
+      settings.size != sizeof(cef_shared_video_stream_settings_t) ||
+      !settings.max_pending_frames || !render_frame_host_ ||
+      !render_frame_host_->IsActive() ||
       !render_frame_host_->IsRenderFrameLive() || !render_frame_.is_bound() ||
       !render_frame_.is_connected()) {
-    return false;
+    return nullptr;
   }
-  if (!video_queue_) {
-    video_queue_ = std::make_unique<CefSharedVideoFrameQueue>(render_frame_);
+  // The same RenderFrameHost can commit a new document without disconnecting.
+  if (!video_queue_ || !video_queue_->IsFor(*render_frame_host_)) {
+    auto browser = GetBrowserHostBase();
+    if (!browser) {
+      return nullptr;
+    }
+    video_queue_ = std::make_unique<CefSharedVideoFrameQueue>(
+        *render_frame_host_, render_frame_,
+        browser->GetSharedVideoBytesAvailable());
   }
-  return video_queue_->Submit(*render_frame_host_, descriptor,
-                              std::move(callback));
+  return video_queue_->CreateStream(settings);
 #else
-  return false;
+  return nullptr;
 #endif
 }
 

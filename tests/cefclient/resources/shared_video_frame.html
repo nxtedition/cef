@@ -19,18 +19,20 @@
 <script>
   const ctx = document.querySelector('canvas').getContext('2d');
   const check = document.querySelector('button');
-  function drawVideoFrame(frame) {
+  function drawVideoFrame(frame, streamId, frameId) {
     try {
-      if (!(frame instanceof VideoFrame) || frame.codedWidth !== 128 ||
+      if (streamId !== '1' || frameId !== '42' ||
+          !(frame instanceof VideoFrame) || frame.codedWidth !== 128 ||
           frame.codedHeight !== 64 || frame.displayWidth !== 128 ||
           frame.displayHeight !== 64 || frame.timestamp !== 1234567) {
-        metadata.textContent = 'Unexpected frame type, dimensions or timestamp';
+        metadata.textContent = 'Unexpected stream, frame, dimensions or timestamp';
         return false;
       }
       performance.mark('SharedVideoFrame.draw.start');
       ctx.drawImage(frame, 0, 0, ctx.canvas.width, ctx.canvas.height);
       performance.mark('SharedVideoFrame.draw.end');
-      metadata.textContent = '128 × 64 · 1234567 µs · expected red and green above blue and white';
+      metadata.textContent = 'Stream ' + streamId + ' · frame ' + frameId +
+        ' · 128 × 64 · 1234567 µs · expected red and green above blue and white';
       check.disabled = false;
       return true;
     } finally {

@@ -647,6 +647,10 @@ struct CefBrowserSettingsTraits {
     if (CEF_MEMBER_EXISTS(src, ax_viewport_collapse)) {
       target->ax_viewport_collapse = src->ax_viewport_collapse;
     }
+    if (CEF_MEMBER_EXISTS(src, shared_video_frame_budget_bytes)) {
+      target->shared_video_frame_budget_bytes =
+          src->shared_video_frame_budget_bytes;
+    }
 #endif
   }
 };
@@ -657,6 +661,17 @@ struct CefBrowserSettingsTraits {
 using CefBrowserSettings = CefStructBase<CefBrowserSettingsTraits>;
 
 #if CEF_API_ADDED(CEF_EXPERIMENTAL)
+struct CefSharedVideoStreamSettingsTraits
+    : public CefStructBaseSimpleTraits<cef_shared_video_stream_settings_t> {
+  static void init(struct_type* s) {
+    s->size = sizeof(struct_type);
+    s->max_pending_frames = 3;
+  }
+};
+
+using CefSharedVideoStreamSettings =
+    CefStructBase<CefSharedVideoStreamSettingsTraits>;
+
 struct CefSharedVideoFrameDescriptorTraits
     : public CefStructBaseSimpleTraits<cef_shared_video_frame_descriptor_t> {
   static void init(struct_type* s) {

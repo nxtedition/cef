@@ -7,11 +7,15 @@
 #pragma once
 
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "base/memory/raw_ref.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/weak_ptr.h"
 #include "cef/include/cef_frame.h"
 #include "cef/libcef/common/mojom/cef.mojom.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "mojo/public/cpp/bindings/remote.h"
 
 namespace content {
@@ -21,22 +25,32 @@ namespace viz {
 class ContextProviderCommandBuffer;
 }
 
-// UI-thread state tied to one RenderFrame pipe. Destroyed on disconnect.
+// UI-thread state for a single document. Destroyed on pipe disconnect.
 class CefSharedVideoFrameQueue {
  public:
-  explicit CefSharedVideoFrameQueue(
-      mojo::Remote<cef::mojom::RenderFrame>& remote);
+  CefSharedVideoFrameQueue(
+      content::RenderFrameHost& host,
+      mojo::Remote<cef::mojom::RenderFrame>& remote,
+      scoped_refptr<base::RefCountedData<uint64_t>> available_bytes);
   ~CefSharedVideoFrameQueue();
 
-  bool Submit(content::RenderFrameHost& host,
-              const CefSharedVideoFrameDescriptor& descriptor,
-              CefRefPtr<CefSharedVideoFrameCallback> callback);
+  bool IsFor(content::RenderFrameHost& host) const;
+  CefRefPtr<CefSharedVideoStream> CreateStream(
+      const CefSharedVideoStreamSettings& settings);
 
  private:
+  class Stream;
   class Submission;
+
+  content::RenderFrameHost* Target() const;
+
+  const content::WeakDocumentPtr document_;
+  const scoped_refptr<base::RefCountedData<uint64_t>> available_bytes_;
+  std::set<uint64_t> stream_ids_;
   const raw_ref<mojo::Remote<cef::mojom::RenderFrame>> remote_;
   scoped_refptr<viz::ContextProviderCommandBuffer> provider_;
   std::vector<std::unique_ptr<Submission>> pending_;
+  base::WeakPtrFactory<CefSharedVideoFrameQueue> weak_{this};
 };
 
 #endif  // CEF_LIBCEF_BROWSER_SHARED_VIDEO_FRAME_LINUX_H_

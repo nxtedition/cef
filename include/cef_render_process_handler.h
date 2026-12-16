@@ -149,14 +149,18 @@ class CefRenderProcessHandler : public virtual CefBaseRefCounted {
 #if CEF_API_ADDED(CEF_EXPERIMENTAL)
   ///
   /// Called in the target document's main world |context| with a WebCodecs
-  /// VideoFrame. Return true to take responsibility for closing |value| or
-  /// false to have CEF close it on return. Close all clones promptly. Retained
-  /// frames delay producer reuse and count towards the submission limit.
+  /// VideoFrame. The opaque |stream_id| and |frame_id| are independent of
+  /// the media timestamp. Return true to take responsibility for closing
+  /// |value| or false to have CEF close it on return. Close all clones
+  /// promptly. Retained frames delay producer reuse and count towards the
+  /// submission limit.
   ///
   /*--cef(added=experimental)--*/
   virtual bool OnSharedVideoFrame(CefRefPtr<CefBrowser> browser,
                                   CefRefPtr<CefFrame> frame,
                                   CefRefPtr<CefV8Context> context,
+                                  uint64_t stream_id,
+                                  uint64_t frame_id,
                                   CefRefPtr<CefV8Value> value) {
     return false;
   }

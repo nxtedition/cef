@@ -80,10 +80,9 @@ class CefFrameImpl
       CefRefPtr<CefURLRequestClient> client) override;
   void SendProcessMessage(CefProcessId target_process,
                           CefRefPtr<CefProcessMessage> message) override;
-  bool SendSharedVideoFrame(
-      const CefSharedVideoFrameDescriptor& descriptor,
-      CefRefPtr<CefSharedVideoFrameCallback> callback) override {
-    return false;
+  CefRefPtr<CefSharedVideoStream> CreateSharedVideoStream(
+      const CefSharedVideoStreamSettings& settings) override {
+    return nullptr;
   }
 
   // Forwarded from CefRenderFrameObserver.
@@ -159,6 +158,8 @@ class CefFrameImpl
   void DeliverVideoFrame(
       const blink::DocumentToken& document,
       gpu::ExportedSharedImage image,
+      uint64_t stream_id,
+      uint64_t frame_id,
       int64_t timestamp_us,
       mojo::PendingRemote<cef::mojom::VideoFrameRelease> release) override;
 #endif
