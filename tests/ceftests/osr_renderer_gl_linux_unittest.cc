@@ -4,7 +4,6 @@
 
 #include "tests/shared/browser/osr_renderer_gl_linux.h"
 
-#include <dlfcn.h>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -16,6 +15,7 @@
 
 #include "tests/ceftests/osr_renderer_test_util_linux.h"
 #include "tests/gtest/include/gtest/gtest.h"
+#include "tests/shared/browser/gbm_linux.h"
 #include "tests/shared/browser/osr_gl_linux.h"
 
 namespace {
@@ -27,81 +27,10 @@ constexpr uint32_t kGreen = 0xff00ff00;
 constexpr uint32_t kBlue = 0xff0000ff;
 constexpr uint32_t kWhite = 0xffffffff;
 
-// Minimal libgbm interface, loaded at runtime.
-struct Gbm {
-  void* (*create_device)(int);
-  void (*device_destroy)(void*);
-  void* (*bo_create)(void*, uint32_t, uint32_t, uint32_t, uint32_t);
-  void (*bo_destroy)(void*);
-  int (*bo_get_fd)(void*);
-  uint32_t (*bo_get_stride)(void*);
-  uint32_t (*bo_get_offset)(void*, int);
-  uint64_t (*bo_get_modifier)(void*);
-  int (*bo_get_plane_count)(void*);
-  void* (*bo_map)(void*,
-                  uint32_t,
-                  uint32_t,
-                  uint32_t,
-                  uint32_t,
-                  uint32_t,
-                  uint32_t*,
-                  void**);
-  void (*bo_unmap)(void*, void*);
-
-  static const Gbm* Get() {
-    static const Gbm* gbm = []() -> const Gbm* {
-      void* library = dlopen("libgbm.so.1", RTLD_NOW | RTLD_LOCAL);
-      if (!library) {
-        return nullptr;
-      }
-      auto* result = new Gbm();
-#define LOAD(field, name)                                              \
-  result->field =                                                      \
-      reinterpret_cast<decltype(result->field)>(dlsym(library, name)); \
-  if (!result->field) {                                                \
-    return nullptr;                                                    \
-  }
-      LOAD(create_device, "gbm_create_device");
-      LOAD(device_destroy, "gbm_device_destroy");
-      LOAD(bo_create, "gbm_bo_create");
-      LOAD(bo_destroy, "gbm_bo_destroy");
-      LOAD(bo_get_fd, "gbm_bo_get_fd");
-      LOAD(bo_get_stride, "gbm_bo_get_stride");
-      LOAD(bo_get_offset, "gbm_bo_get_offset");
-      LOAD(bo_get_modifier, "gbm_bo_get_modifier");
-      LOAD(bo_get_plane_count, "gbm_bo_get_plane_count");
-      LOAD(bo_map, "gbm_bo_map");
-      LOAD(bo_unmap, "gbm_bo_unmap");
-#undef LOAD
-      return result;
-    }();
-    return gbm;
-  }
-};
-
-constexpr uint32_t kGbmBoUseRendering = 1 << 2;
-constexpr uint32_t kGbmBoTransferWrite = 1 << 1;
-
-// Returns the DRM render node used by |display|, or an empty string.
-std::string GetRenderNode(const gl::Api* api, gl::EGLDisplay display) {
-  auto* query_display = reinterpret_cast<gl::EGLBoolean (*)(
-      gl::EGLDisplay, gl::EGLint, gl::EGLAttrib*)>(
-      api->eglGetProcAddress("eglQueryDisplayAttribEXT"));
-  auto* query_device = reinterpret_cast<const char* (*)(void*, gl::EGLint)>(
-      api->eglGetProcAddress("eglQueryDeviceStringEXT"));
-  gl::EGLAttrib device = 0;
-  if (!query_display || !query_device ||
-      !query_display(display, gl::kEglDeviceExt, &device) || !device) {
-    return std::string();
-  }
-  const char* node = query_device(reinterpret_cast<void*>(device),
-                                  gl::kEglDrmRenderNodeFileExt);
-  if (!node) {
-    node =
-        query_device(reinterpret_cast<void*>(device), gl::kEglDrmDeviceFileExt);
-  }
-  return node ? node : std::string();
-}
+using client::Gbm;
+using client::GetRenderNode;
+using client::kGbmBoTransferWrite;
+using client::kGbmBoUseRendering;
 
 // A DMA-BUF for testing, allocated via GBM (as Chromium does) or exported from
 // a GL texture. Pixels are written as raw memory values (BGRA byte order for
@@ -156,18 +85,28 @@ class DmaBuf {
   }
 
   void Fill(const std::vector<uint32_t>& pixels) {
-    if (bo_) {
+    if (bo_ && !texture_) {
       // Write through GBM, which handles any tiled layout.
       uint32_t stride = 0;
       void* map_data = nullptr;
       auto* data = static_cast<uint8_t*>(gbm_->bo_map(
           bo_, 0, 0, width_, height_, kGbmBoTransferWrite, &stride, &map_data));
-      ASSERT_NE(nullptr, data);
-      for (int y = 0; y < height_; ++y) {
-        memcpy(data + y * stride, pixels.data() + y * width_, width_ * 4);
+      if (data) {
+        for (int y = 0; y < height_; ++y) {
+          memcpy(data + y * stride, pixels.data() + y * width_, width_ * 4);
+        }
+        gbm_->bo_unmap(bo_, map_data);
+        return;
       }
-      gbm_->bo_unmap(bo_, map_data);
-      return;
+      // Some drivers expose GPU-only GBM buffers. Use the same render path
+      // as for an exported texture when mapping is unavailable.
+      image_ = Import(fill_format_ == gl::kGlBgra ? gl::kDrmFormatArgb8888
+                                                  : gl::kDrmFormatAbgr8888);
+      ASSERT_NE(gl::kNoImage, image_);
+      api_->glGenTextures(1, &texture_);
+      api_->glBindTexture(gl::kGlTexture2D, texture_);
+      api_->glEGLImageTargetTexture2DOES(gl::kGlTexture2D, image_);
+      api_->glBindTexture(gl::kGlTexture2D, 0);
     }
     // Render (rather than upload) into the buffer, as Chromium does. The
     // staging upload format matches the buffer's memory order so that memory
@@ -234,6 +173,8 @@ class DmaBuf {
     }
     auto buffer =
         std::unique_ptr<DmaBuf>(new DmaBuf(api, display, width, height));
+    buffer->fill_format_ =
+        fourcc == gl::kDrmFormatArgb8888 ? gl::kGlBgra : gl::kGlRgba;
     buffer->gbm_ = gbm;
     buffer->device_fd_ = open(node.c_str(), O_RDWR | O_CLOEXEC);
     if (buffer->device_fd_ < 0 ||
@@ -298,38 +239,17 @@ class DmaBuf {
     return buffer;
   }
 
+  gl::EGLImage Import(uint32_t fourcc) const {
+    return client::ImportDmaBuf(api_, display_, width_, height_, fourcc,
+                                fds_[0], offsets_[0], strides_[0], modifier_);
+  }
+
   // Returns true if contents written by Fill() are visible to an independent
   // import of the buffer, as they are for buffers written by another process.
   bool ContentsVisibleToImports(uint32_t fourcc) {
     std::vector<uint32_t> pattern(width_ * height_, 0xff336699);
     Fill(pattern);
-    const auto info =
-        Info(CEF_COLOR_TYPE_BGRA_8888, CefRect(0, 0, width_, height_));
-    std::vector<gl::EGLint> attributes = {
-        gl::kEglWidth,
-        width_,
-        gl::kEglHeight,
-        height_,
-        gl::kEglLinuxDrmFourcc,
-        static_cast<gl::EGLint>(fourcc),
-        gl::kEglDmaBufPlaneFd[0],
-        info.planes[0].fd,
-        gl::kEglDmaBufPlaneOffset[0],
-        static_cast<gl::EGLint>(info.planes[0].offset),
-        gl::kEglDmaBufPlanePitch[0],
-        static_cast<gl::EGLint>(info.planes[0].stride)};
-    if (modifier_ != gl::kDrmFormatModInvalid &&
-        gl::HasExtension(display_, "EGL_EXT_image_dma_buf_import_modifiers")) {
-      attributes.insert(attributes.end(),
-                        {gl::kEglDmaBufPlaneModifierLo[0],
-                         static_cast<gl::EGLint>(modifier_ & 0xffffffff),
-                         gl::kEglDmaBufPlaneModifierHi[0],
-                         static_cast<gl::EGLint>(modifier_ >> 32)});
-    }
-    attributes.push_back(gl::kEglNone);
-    gl::EGLImage image =
-        api_->eglCreateImageKHR(display_, gl::kNoContext, gl::kEglLinuxDmaBuf,
-                                nullptr, attributes.data());
+    auto image = Import(fourcc);
     if (!image) {
       return false;
     }

@@ -39,6 +39,10 @@
 #include "tests/shared/browser/resource_util.h"
 #include "tests/shared/common/string_util.h"
 
+#if defined(OS_LINUX) && CEF_API_ADDED(CEF_EXPERIMENTAL)
+#include "tests/shared/browser/video_pattern_linux.h"
+#endif
+
 namespace client::test_runner {
 
 namespace {
@@ -46,6 +50,52 @@ namespace {
 const char kTestHost[] = "tests";
 const char kLocalHost[] = "localhost";
 const char kTestOrigin[] = "https://tests/";
+
+#if defined(OS_LINUX) && CEF_API_ADDED(CEF_EXPERIMENTAL)
+class VideoQuery final : public CefMessageRouterBrowserSide::Handler {
+ public:
+  bool OnQuery(CefRefPtr<CefBrowser> browser,
+               CefRefPtr<CefFrame> frame,
+               int64_t query_id,
+               const CefString& request,
+               bool persistent,
+               CefRefPtr<Callback> callback) override {
+    if (request != "VideoPattern" || !frame->IsMain() ||
+        frame->GetURL() != GetTestURL("shared_video_frame")) {
+      return false;
+    }
+    auto pattern = VideoPattern::Create();
+    if (!pattern) {
+      callback->Failure(1, "Cannot render BGRA8 with EGL and GBM");
+    } else if (!frame->SendSharedVideoFrame(pattern->descriptor(),
+                                            new Completion(callback))) {
+      callback->Failure(2, "Shared video frame rejected");
+    }
+    // The sample retires each allocation after submission. CEF holds its
+    // own file descriptor until import.
+    return true;
+  }
+
+ private:
+  class Completion final : public CefSharedVideoFrameCallback {
+   public:
+    explicit Completion(CefRefPtr<Callback> callback) : callback_(callback) {}
+    void OnComplete(cef_shared_video_frame_status_t status,
+                    bool safe) override {
+      if (status == CEF_SHARED_VIDEO_HANDLED && safe) {
+        callback_->Success("GPU reads finished. Safe to reuse.");
+      } else {
+        callback_->Failure(3, "GPU import or delivery failed (status " +
+                                  std::to_string(status) + ")");
+      }
+    }
+
+   private:
+    CefRefPtr<Callback> callback_;
+    IMPLEMENT_REFCOUNTING(Completion);
+  };
+};
+#endif
 
 // Pages handled via StringResourceProvider.
 const char kTestGetSourcePage[] = "get_source.html";
@@ -863,6 +913,9 @@ bool IsTestURL(const std::string& url, const std::string& path) {
 
 void CreateMessageHandlers(MessageHandlerSet& handlers) {
   handlers.insert(new PromptHandler);
+#if defined(OS_LINUX) && CEF_API_ADDED(CEF_EXPERIMENTAL)
+  handlers.insert(new VideoQuery);
+#endif
 
   // Create the binary trasfer test handlers.
   binary_transfer_test::CreateMessageHandlers(handlers);

@@ -145,6 +145,22 @@ class CefRenderProcessHandler : public virtual CefBaseRefCounted {
                                         CefRefPtr<CefProcessMessage> message) {
     return false;
   }
+
+#if CEF_API_ADDED(CEF_EXPERIMENTAL)
+  ///
+  /// Called in the target document's main world |context| with a WebCodecs
+  /// VideoFrame. Return true to take responsibility for closing |value| or
+  /// false to have CEF close it on return. Close all clones promptly. Retained
+  /// frames delay producer reuse and count towards the submission limit.
+  ///
+  /*--cef(added=experimental)--*/
+  virtual bool OnSharedVideoFrame(CefRefPtr<CefBrowser> browser,
+                                  CefRefPtr<CefFrame> frame,
+                                  CefRefPtr<CefV8Context> context,
+                                  CefRefPtr<CefV8Value> value) {
+    return false;
+  }
+#endif
 };
 
 #endif  // CEF_INCLUDE_CEF_RENDER_PROCESS_HANDLER_H_

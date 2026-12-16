@@ -11,6 +11,9 @@
 #include <memory>
 #include <string>
 
+#include "base/functional/function_ref.h"
+#include "base/memory/scoped_refptr.h"
+#include "build/build_config.h"
 #include "cef/include/internal/cef_types.h"
 #include "third_party/blink/public/mojom/frame/lifecycle.mojom-blink-forward.h"
 #include "third_party/blink/public/platform/web_common.h"
@@ -25,6 +28,13 @@ class WebURLRequest;
 class WebURLResponse;
 class WebView;
 }  // namespace blink
+
+namespace gpu {
+class SharedImageInterface;
+}
+namespace media {
+class VideoFrame;
+}
 
 namespace blink_glue {
 
@@ -69,6 +79,17 @@ BLINK_EXPORT v8::MicrotaskQueue* GetMicrotaskQueue(
     v8::Local<v8::Context> context);
 
 BLINK_EXPORT bool IsScriptForbidden();
+
+#if BUILDFLAG(IS_LINUX)
+BLINK_EXPORT scoped_refptr<gpu::SharedImageInterface> VideoFrameInterface();
+
+// Invoke the client with a native WebCodecs wrapper and close it directly
+// in Blink if declined, even if page script has replaced the close method.
+BLINK_EXPORT void WithVideoFrame(
+    v8::Local<v8::Context> context,
+    scoped_refptr<media::VideoFrame> frame,
+    base::FunctionRef<bool(v8::Local<v8::Value>)> deliver);
+#endif
 
 class BLINK_EXPORT CefObserverRegistration {
  public:

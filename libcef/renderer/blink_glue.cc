@@ -5,6 +5,14 @@
 
 #include "cef/libcef/renderer/blink_glue.h"
 
+#if BUILDFLAG(IS_LINUX)
+#include "gpu/command_buffer/client/shared_image_interface.h"
+#include "media/base/video_frame.h"
+#include "third_party/blink/renderer/modules/webcodecs/video_frame.h"
+#include "third_party/blink/renderer/platform/bindings/script_state.h"
+#include "third_party/blink/renderer/platform/graphics/gpu/shared_gpu_context.h"
+#endif
+
 #include "third_party/blink/public/mojom/frame/frame.mojom-blink.h"
 #include "third_party/blink/public/mojom/v8_cache_options.mojom-blink.h"
 #include "third_party/blink/public/platform/web_string.h"
@@ -55,6 +63,33 @@ blink::ExecutionContext* GetExecutionContext(v8::Local<v8::Context> context) {
 }
 
 }  // namespace
+
+#if BUILDFLAG(IS_LINUX)
+scoped_refptr<gpu::SharedImageInterface> VideoFrameInterface() {
+  if (!blink::SharedGpuContext::IsGpuCompositingEnabled()) {
+    return nullptr;
+  }
+  auto* provider = blink::SharedGpuContext::SharedImageInterfaceProvider();
+  return provider ? provider->SharedImageInterface() : nullptr;
+}
+
+void WithVideoFrame(v8::Local<v8::Context> context,
+                    scoped_refptr<media::VideoFrame> frame,
+                    base::FunctionRef<bool(v8::Local<v8::Value>)> deliver) {
+  auto* execution = GetExecutionContext(context);
+  if (!execution || execution->IsContextDestroyed() ||
+      execution->IsContextPaused()) {
+    return;
+  }
+  auto* state = blink::ScriptState::ForCurrentRealm(execution->GetIsolate());
+  auto* wrapper = blink::MakeGarbageCollected<blink::VideoFrame>(
+      std::move(frame), execution);
+  auto value = wrapper->ToV8(state);
+  if (value.IsEmpty() || !deliver(value)) {
+    wrapper->close();
+  }
+}
+#endif
 
 bool CanGoBack(blink::WebView* view) {
   if (!view) {

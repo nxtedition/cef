@@ -14,6 +14,7 @@
 
 #include "base/memory/raw_ptr.h"
 #include "base/synchronization/lock.h"
+#include "build/build_config.h"
 #include "cef/include/cef_frame.h"
 #include "cef/libcef/common/mojom/cef.mojom.h"
 #include "content/public/browser/global_routing_id.h"
@@ -30,6 +31,7 @@ class GURL;
 
 class CefBrowserInfo;
 class CefBrowserHostBase;
+class CefSharedVideoFrameQueue;
 
 // Implementation of CefFrame. CefFrameHostImpl objects should always be created
 // or retrieved via CefBrowerInfo.
@@ -81,6 +83,9 @@ class CefFrameHostImpl : public CefFrame, public cef::mojom::BrowserFrame {
       CefRefPtr<CefURLRequestClient> client) override;
   void SendProcessMessage(CefProcessId target_process,
                           CefRefPtr<CefProcessMessage> message) override;
+  bool SendSharedVideoFrame(
+      const CefSharedVideoFrameDescriptor& descriptor,
+      CefRefPtr<CefSharedVideoFrameCallback> callback) override;
 
   void SetFocused(bool focused);
   void RefreshAttributes();
@@ -208,6 +213,9 @@ class CefFrameHostImpl : public CefFrame, public cef::mojom::BrowserFrame {
       queued_renderer_actions_;
 
   mojo::Remote<cef::mojom::RenderFrame> render_frame_;
+#if BUILDFLAG(IS_LINUX)
+  std::unique_ptr<CefSharedVideoFrameQueue> video_queue_;
+#endif
 
   IMPLEMENT_REFCOUNTING(CefFrameHostImpl);
 };

@@ -656,6 +656,19 @@ struct CefBrowserSettingsTraits {
 ///
 using CefBrowserSettings = CefStructBase<CefBrowserSettingsTraits>;
 
+#if CEF_API_ADDED(CEF_EXPERIMENTAL)
+struct CefSharedVideoFrameDescriptorTraits
+    : public CefStructBaseSimpleTraits<cef_shared_video_frame_descriptor_t> {
+  static void init(struct_type* s) {
+    s->size = sizeof(struct_type);
+    s->dma_buf_fd = s->acquire_fence_fd = -1;
+  }
+};
+
+using CefSharedVideoFrameDescriptor =
+    CefStructBase<CefSharedVideoFrameDescriptorTraits>;
+#endif
+
 struct CefURLPartsTraits {
   using struct_type = cef_urlparts_t;
 

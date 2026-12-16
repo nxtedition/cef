@@ -57,6 +57,23 @@ class ClientRenderDelegate : public ClientAppRenderer::Delegate {
     message_router_->OnContextReleased(browser, frame, context);
   }
 
+#if defined(OS_LINUX) && CEF_API_ADDED(CEF_EXPERIMENTAL)
+  bool OnSharedVideoFrame(CefRefPtr<CefFrame> frame,
+                          CefRefPtr<CefV8Context> context,
+                          CefRefPtr<CefV8Value> value) override {
+    if (!frame->IsMain() ||
+        frame->GetURL() != "https://tests/shared_video_frame") {
+      return false;
+    }
+    auto draw = context->GetGlobal()->GetValue("drawVideoFrame");
+    if (!draw || !draw->IsFunction()) {
+      return false;
+    }
+    auto result = draw->ExecuteFunction(nullptr, {value});
+    return result && result->IsBool() && result->GetBoolValue();
+  }
+#endif
+
   void OnFocusedNodeChanged(CefRefPtr<ClientAppRenderer> app,
                             CefRefPtr<CefBrowser> browser,
                             CefRefPtr<CefFrame> frame,

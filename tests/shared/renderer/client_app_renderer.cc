@@ -78,6 +78,20 @@ void ClientAppRenderer::OnFocusedNodeChanged(CefRefPtr<CefBrowser> browser,
   }
 }
 
+#if defined(OS_LINUX) && CEF_API_ADDED(CEF_EXPERIMENTAL)
+bool ClientAppRenderer::OnSharedVideoFrame(CefRefPtr<CefBrowser> browser,
+                                           CefRefPtr<CefFrame> frame,
+                                           CefRefPtr<CefV8Context> context,
+                                           CefRefPtr<CefV8Value> value) {
+  for (auto& delegate : delegates_) {
+    if (delegate->OnSharedVideoFrame(frame, context, value)) {
+      return true;
+    }
+  }
+  return false;
+}
+#endif
+
 bool ClientAppRenderer::OnProcessMessageReceived(
     CefRefPtr<CefBrowser> browser,
     CefRefPtr<CefFrame> frame,

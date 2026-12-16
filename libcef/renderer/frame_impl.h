@@ -11,6 +11,7 @@
 
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "cef/include/cef_frame.h"
 #include "cef/include/cef_v8.h"
 #include "cef/libcef/common/mojom/cef.mojom.h"
@@ -79,6 +80,11 @@ class CefFrameImpl
       CefRefPtr<CefURLRequestClient> client) override;
   void SendProcessMessage(CefProcessId target_process,
                           CefRefPtr<CefProcessMessage> message) override;
+  bool SendSharedVideoFrame(
+      const CefSharedVideoFrameDescriptor& descriptor,
+      CefRefPtr<CefSharedVideoFrameCallback> callback) override {
+    return false;
+  }
 
   // Forwarded from CefRenderFrameObserver.
   void MaybeReconnect();
@@ -149,6 +155,13 @@ class CefFrameImpl
 
   // cef::mojom::RenderFrame methods:
   void FrameAttachedAck(bool allow) override;
+#if BUILDFLAG(IS_LINUX)
+  void DeliverVideoFrame(
+      const blink::DocumentToken& document,
+      gpu::ExportedSharedImage image,
+      int64_t timestamp_us,
+      mojo::PendingRemote<cef::mojom::VideoFrameRelease> release) override;
+#endif
   void SendMessage(const std::string& name, base::ListValue arguments) override;
   void SendSharedMemoryRegion(const std::string& name,
                               base::WritableSharedMemoryRegion region) override;

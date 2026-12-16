@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- Copyright 2026 The Chromium Embedded Framework Authors. All rights reserved.
+     Use of this source code is governed by a BSD-style license that can be
+     found in the LICENSE file. -->
+<meta charset="utf-8">
+<title>Shared GPU video frame</title>
+<style>
+  body { max-width: 42rem; margin: 4rem auto; font: 16px/1.5 system-ui; }
+  canvas { width: 100%; background: #222; }
+  button { padding: .5rem 1rem; }
+</style>
+<h1>Shared GPU video frame</h1>
+<p>Linux · DMA-BUF · BGRA8 · sRGB</p>
+<canvas width="256" height="128"></canvas>
+<p id="metadata">Waiting for the GPU pattern…</p>
+<p id="completion"></p>
+<button disabled>Check canvas colors and orientation</button>
+<p id="result">This optional check reads four canvas pixels after delivery.</p>
+<script>
+  const ctx = document.querySelector('canvas').getContext('2d');
+  const check = document.querySelector('button');
+  function drawVideoFrame(frame) {
+    try {
+      if (!(frame instanceof VideoFrame) || frame.codedWidth !== 128 ||
+          frame.codedHeight !== 64 || frame.displayWidth !== 128 ||
+          frame.displayHeight !== 64 || frame.timestamp !== 1234567) {
+        metadata.textContent = 'Unexpected frame type, dimensions or timestamp';
+        return false;
+      }
+      performance.mark('SharedVideoFrame.draw.start');
+      ctx.drawImage(frame, 0, 0, ctx.canvas.width, ctx.canvas.height);
+      performance.mark('SharedVideoFrame.draw.end');
+      metadata.textContent = '128 × 64 · 1234567 µs · expected red and green above blue and white';
+      check.disabled = false;
+      return true;
+    } finally {
+      frame.close();
+    }
+  }
+  check.onclick = () => {
+    const expected = [[255,0,0], [0,255,0], [0,0,255], [255,255,255]];
+    const ok = expected.every((rgb, i) => {
+      const p = ctx.getImageData(i % 2 ? 192 : 64, i < 2 ? 32 : 96, 1, 1).data;
+      return p[3] === 255 && rgb.every((v, j) => Math.abs(v - p[j]) <= 2);
+    });
+    result.textContent = ok ? 'Colors and orientation passed' : 'Unexpected canvas pixels';
+  };
+  window.cefQuery({
+    request: 'VideoPattern',
+    onSuccess: message => completion.textContent = message,
+    onFailure: (code, message) => completion.textContent = 'Failed (' + code + ') ' + message
+  });
+</script>

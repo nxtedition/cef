@@ -760,6 +760,61 @@ typedef struct _cef_browser_settings_t {
 #endif
 } cef_browser_settings_t;
 
+#if CEF_API_ADDED(CEF_EXPERIMENTAL)
+typedef enum {
+  CEF_SHARED_VIDEO_FORMAT_BGRA8 = 0,
+  CEF_SHARED_VIDEO_FORMAT_NUM_VALUES,
+} cef_shared_video_format_t;
+
+typedef enum {
+  CEF_SHARED_VIDEO_COLOR_SPACE_SRGB = 0,
+  CEF_SHARED_VIDEO_COLOR_SPACE_NUM_VALUES,
+} cef_shared_video_color_space_t;
+
+///
+/// Result of an accepted shared video frame submission. Independently check
+/// |safe_to_reuse| before writing to the allocation again.
+///
+typedef enum {
+  CEF_SHARED_VIDEO_HANDLED = 0,
+  CEF_SHARED_VIDEO_UNHANDLED,
+  CEF_SHARED_VIDEO_IMPORT_FAILED,
+  CEF_SHARED_VIDEO_DOCUMENT_LOST,
+  CEF_SHARED_VIDEO_FAILED,
+  CEF_SHARED_VIDEO_NUM_VALUES,
+} cef_shared_video_frame_status_t;
+
+///
+/// One top-left oriented Linux DMA-BUF plane. Both file descriptors are
+/// borrowed for the duration of SendSharedVideoFrame. The buffer must contain
+/// the complete image with initialized pixels and straight alpha.
+///
+typedef struct _cef_shared_video_frame_descriptor_t {
+  size_t size;
+  int dma_buf_fd;
+  ///
+  /// Linux sync_file or -1 if producer writes are already complete.
+  ///
+  int acquire_fence_fd;
+  ///
+  /// Plane offset, row stride and total allocation size in bytes.
+  ///
+  uint64_t offset;
+  uint32_t stride;
+  uint64_t allocation_size;
+  uint64_t modifier;
+  int width;
+  int height;
+  cef_shared_video_format_t format;
+  cef_shared_video_color_space_t color_space;
+  ///
+  /// WebCodecs presentation timestamp in microseconds. The minimum and
+  /// maximum int64_t values are reserved.
+  ///
+  int64_t timestamp_us;
+} cef_shared_video_frame_descriptor_t;
+#endif
+
 ///
 /// Return value types.
 ///

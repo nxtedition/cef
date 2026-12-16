@@ -44,6 +44,11 @@ void CreateBrowserDelegates(ClientAppBrowser::DelegateSet& delegates) {
 }
 
 void CreateRenderDelegates(ClientAppRenderer::DelegateSet& delegates) {
+#if defined(OS_LINUX) && CEF_API_ADDED(CEF_EXPERIMENTAL)
+  extern void CreateSharedVideoFrameTests(ClientAppRenderer::DelegateSet&);
+  CreateSharedVideoFrameTests(delegates);
+#endif
+
   // Bring in the Frame tests.
   extern void CreateFrameRendererTests(ClientAppRenderer::DelegateSet &
                                        delegates);

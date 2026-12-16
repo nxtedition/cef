@@ -4,6 +4,10 @@
 
 module cef.mojom;
 
+[EnableIf=is_linux]
+import "gpu/ipc/common/exported_shared_image.mojom";
+[EnableIf=is_linux]
+import "gpu/ipc/common/sync_token.mojom";
 import "mojo/public/mojom/base/shared_memory.mojom";
 import "mojo/public/mojom/base/string16.mojom";
 import "mojo/public/mojom/base/values.mojom";
@@ -48,6 +52,22 @@ struct RequestParams {
   network.mojom.URLRequestBody? upload_data;
 };
 
+[EnableIf=is_linux]
+enum VideoFrameResult {
+  kHandled,
+  kUnhandled,
+  kDocumentLost,
+  kImportFailed,
+  kFailed,
+};
+
+// A retained clone can outlive frame detachment. Keep pending releases
+// independent of the RenderFrame pipe so that it can close with a reason.
+[EnableIf=is_linux]
+interface VideoFrameRelease {
+  OnRelease(VideoFrameResult result, array<gpu.mojom.SyncToken> releases);
+};
+
 // Interface for communicating with a frame in the renderer process.
 interface RenderFrame {
   // Browser process has received the FrameAttached() message.
@@ -59,6 +79,13 @@ interface RenderFrame {
 
   // Send a shared memory region to the render process.
   SendSharedMemoryRegion(string name, mojo_base.mojom.WritableSharedMemoryRegion region);
+
+  // The exported image carries dimensions, color space and creation token.
+  // No buffer handle is exported. Reply after the last media frame reference.
+  [EnableIf=is_linux]
+  DeliverVideoFrame(blink.mojom.DocumentToken document,
+                    gpu.mojom.ExportedSharedImage image, int64 timestamp_us,
+                    pending_remote<VideoFrameRelease> release);
 
   // Send a command.
   SendCommand(string command);

@@ -10,6 +10,7 @@
 #include "cef/include/test/cef_test_helpers.h"
 #include "cef/libcef/browser/browser_host_base.h"
 #include "cef/libcef/browser/net_service/browser_urlrequest_impl.h"
+#include "cef/libcef/common/api_version_util.h"
 #include "cef/libcef/common/frame_util.h"
 #include "cef/libcef/common/net/url_util.h"
 #include "cef/libcef/common/process_message_impl.h"
@@ -23,6 +24,10 @@
 #include "content/public/browser/render_view_host.h"
 #include "content/public/browser/web_contents.h"
 #include "services/service_manager/public/cpp/interface_provider.h"
+
+#if BUILDFLAG(IS_LINUX)
+#include "cef/libcef/browser/shared_video_frame_linux.h"
+#endif
 
 namespace {
 
@@ -267,6 +272,26 @@ CefRefPtr<CefURLRequest> CefFrameHostImpl::CreateURLRequest(
     return impl.get();
   }
   return nullptr;
+}
+
+bool CefFrameHostImpl::SendSharedVideoFrame(
+    const CefSharedVideoFrameDescriptor& descriptor,
+    CefRefPtr<CefSharedVideoFrameCallback> callback) {
+#if BUILDFLAG(IS_LINUX)
+  if (!CEF_CURRENTLY_ON_UIT() || !CEF_API_IS_ADDED(CEF_EXPERIMENTAL) ||
+      !callback || !render_frame_host_ || !render_frame_host_->IsActive() ||
+      !render_frame_host_->IsRenderFrameLive() || !render_frame_.is_bound() ||
+      !render_frame_.is_connected()) {
+    return false;
+  }
+  if (!video_queue_) {
+    video_queue_ = std::make_unique<CefSharedVideoFrameQueue>(render_frame_);
+  }
+  return video_queue_->Submit(*render_frame_host_, descriptor,
+                              std::move(callback));
+#else
+  return false;
+#endif
 }
 
 void CefFrameHostImpl::SendProcessMessage(
@@ -564,6 +589,9 @@ std::pair<bool, bool> CefFrameHostImpl::Detach(DetachReason reason,
 
 void CefFrameHostImpl::DetachRenderFrame() {
   CEF_REQUIRE_UIT();
+#if BUILDFLAG(IS_LINUX)
+  video_queue_.reset();
+#endif
   DCHECK(render_frame_.is_bound());
   render_frame_.ResetWithReason(
       static_cast<uint32_t>(frame_util::ResetReason::kDetached), "Detached");
@@ -653,6 +681,9 @@ void CefFrameHostImpl::SendToRenderFrame(const std::string& function_name,
 
 void CefFrameHostImpl::OnRenderFrameDisconnect() {
   CEF_REQUIRE_UIT();
+#if BUILDFLAG(IS_LINUX)
+  video_queue_.reset();
+#endif
 
   DVLOG(1) << __func__ << ": " << GetDebugString();
 

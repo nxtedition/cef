@@ -1108,11 +1108,17 @@ source_set("libcef_static") {
       "libcef/browser/osr/browser_platform_delegate_osr_linux.h",
       "libcef/browser/printing/print_dialog_linux.cc",
       "libcef/browser/printing/print_dialog_linux.h",
+      "libcef/browser/shared_video_frame_linux.cc",
+      "libcef/browser/shared_video_frame_linux.h",
       "libcef/common/util_linux.h",
       "libcef/common/util_linux.cc",
     ]
 
     deps += [
+      "//gpu/command_buffer/client",
+      "//gpu/command_buffer/client:gles2_interface",
+      "//media",
+      "//services/viz/public/cpp/gpu",
       "//third_party/fontconfig",
       "//ui/events/keycodes:xkb",
     ]

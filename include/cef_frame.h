@@ -50,6 +50,24 @@ class CefURLRequest;
 class CefURLRequestClient;
 class CefV8Context;
 
+#if CEF_API_ADDED(CEF_EXPERIMENTAL)
+///
+/// Receives the result of a shared video frame submission.
+///
+/*--cef(source=client,added=experimental)--*/
+class CefSharedVideoFrameCallback : public virtual CefBaseRefCounted {
+ public:
+  ///
+  /// Called once asynchronously on the browser UI thread. Only write to the
+  /// allocation again if |safe_to_reuse| is true. Otherwise retire it, even
+  /// if the renderer or GPU process has exited.
+  ///
+  /*--cef()--*/
+  virtual void OnComplete(cef_shared_video_frame_status_t status,
+                          bool safe_to_reuse) = 0;
+};
+#endif
+
 ///
 /// Class used to represent a frame in the browser window. When used in the
 /// browser process the methods of this class may be called on any thread unless
@@ -256,6 +274,23 @@ class CefFrame : public virtual CefBaseRefCounted {
   /*--cef()--*/
   virtual void SendProcessMessage(CefProcessId target_process,
                                   CefRefPtr<CefProcessMessage> message) = 0;
+
+#if CEF_API_ADDED(CEF_EXPERIMENTAL)
+  ///
+  /// Submit a Linux BGRA8 sRGB DMA-BUF to the current active document from
+  /// the browser UI thread. Returns false for unsupported platforms, invalid
+  /// arguments or targets, or if three submissions are already outstanding
+  /// for this frame. In that case no resources are retained and |callback|
+  /// will not run. Otherwise the file descriptors have been duplicated and
+  /// |callback| will run once. Acceptance does not guarantee GPU import or
+  /// delivery. If the same allocation is submitted more than once, all
+  /// submissions must confirm safe reuse before it may be modified.
+  ///
+  /*--cef(added=experimental)--*/
+  virtual bool SendSharedVideoFrame(
+      const CefSharedVideoFrameDescriptor& descriptor,
+      CefRefPtr<CefSharedVideoFrameCallback> callback) = 0;
+#endif
 };
 
 #endif  // CEF_INCLUDE_CEF_FRAME_H_

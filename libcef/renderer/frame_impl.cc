@@ -49,6 +49,15 @@
 #include "third_party/blink/public/web/web_view.h"
 #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
 
+#if BUILDFLAG(IS_LINUX)
+#include "base/task/bind_post_task.h"
+#include "base/trace_event/trace_event.h"
+#include "cef/libcef/common/api_version_util.h"
+#include "gpu/command_buffer/client/client_shared_image.h"
+#include "gpu/command_buffer/client/shared_image_interface.h"
+#include "media/base/video_frame.h"
+#endif
+
 namespace {
 
 // Maximum number of times to retry the browser connection.
@@ -837,6 +846,105 @@ void CefFrameImpl::SendSharedMemoryRegion(
     }
   }
 }
+
+#if BUILDFLAG(IS_LINUX)
+void CefFrameImpl::DeliverVideoFrame(
+    const blink::DocumentToken& document,
+    gpu::ExportedSharedImage image,
+    int64_t timestamp_us,
+    mojo::PendingRemote<cef::mojom::VideoFrameRelease> release) {
+  using Result = cef::mojom::VideoFrameResult;
+  mojo::Remote<cef::mojom::VideoFrameRelease> callback(std::move(release));
+  TRACE_EVENT("gpu", "CEF.SharedVideoFrame.Deliver", "timestamp_us",
+              timestamp_us);
+  // Do not queue this behind context creation. The next context may belong
+  // to a different document in the same RenderFrame.
+  if (!frame_ || !context_created_ || frame_->GetDocument().IsNull() ||
+      frame_->GetDocument().Token() != document ||
+      blink_glue::IsInBackForwardCache(frame_) ||
+      blink_glue::IsScriptForbidden()) {
+    callback->OnRelease(Result::kDocumentLost, {});
+    return;
+  }
+  auto app = CefAppManager::Get()->GetApplication();
+  auto handler = app ? app->GetRenderProcessHandler() : nullptr;
+  if (!handler || !CEF_API_IS_ADDED(CEF_EXPERIMENTAL)) {
+    callback->OnRelease(Result::kUnhandled, {});
+    return;
+  }
+  auto sii = blink_glue::VideoFrameInterface();
+  if (!sii || sii->IsLost()) {
+    callback->OnRelease(Result::kImportFailed, {});
+    return;
+  }
+  auto imported = sii->ImportSharedImage(std::move(image));
+  if (!imported || imported->is_software() ||
+      !imported->creation_sync_token().HasData()) {
+    callback->OnRelease(Result::kImportFailed, {});
+    return;
+  }
+  const auto size = imported->size();
+  auto video = media::VideoFrame::WrapSharedImage(
+      media::PIXEL_FORMAT_ARGB, imported, imported->creation_sync_token(), {},
+      gfx::Rect(size), size, base::Microseconds(timestamp_us));
+  if (!video) {
+    callback->OnRelease(Result::kImportFailed, {});
+    return;
+  }
+  video->metadata().read_lock_fences_enabled = true;
+  // A clone (including one transferred to a worker) shares the media frame.
+  // Its last reference may disappear on any thread. Keep the owning import
+  // alive even when WrapSharedImage creates an unowned client image.
+  auto outcome =
+      base::MakeRefCounted<base::RefCountedData<Result>>(Result::kImportFailed);
+  video->SetReleaseMailboxCB(base::BindPostTaskToCurrentDefault(base::BindOnce(
+      [](mojo::Remote<cef::mojom::VideoFrameRelease> reply,
+         scoped_refptr<base::RefCountedData<Result>> outcome,
+         scoped_refptr<gpu::SharedImageInterface> sii,
+         scoped_refptr<gpu::ClientSharedImage> owner,
+         scoped_refptr<gpu::ClientSharedImage> used,
+         const gpu::SyncToken& release, bool lost) {
+        if (lost || sii->IsLost()) {
+          reply->OnRelease(Result::kFailed, {});
+          return;
+        }
+        auto tokens = used->GetSyncTokensForVideoFrame(release);
+        sii->VerifySyncTokens(tokens);
+        for (const auto& token : tokens) {
+          if (!token.verified_flush()) {
+            reply->OnRelease(Result::kFailed, {});
+            return;
+          }
+          sii->WaitSyncToken(token);
+        }
+        owner->UpdateDestructionSyncToken(sii->GenUnverifiedSyncToken());
+        TRACE_EVENT("gpu", "CEF.SharedVideoFrame.Release", "tokens",
+                    tokens.size());
+        reply->OnRelease(sii->IsLost() ? Result::kFailed : outcome->data,
+                         tokens);
+      },
+      std::move(callback), outcome, sii, imported, video->shared_image())));
+
+  auto* isolate = GetFrameIsolate(frame_);
+  v8::HandleScope handles(isolate);
+  auto context = frame_->MainWorldScriptContext();
+  if (context.IsEmpty() || !frame_ ||
+      frame_->GetDocument().Token() != document) {
+    outcome->data = Result::kDocumentLost;
+    return;
+  }
+  v8::Context::Scope scope(context);
+  v8::MicrotasksScope microtasks(isolate, context->GetMicrotaskQueue(),
+                                 v8::MicrotasksScope::kRunMicrotasks);
+  blink_glue::WithVideoFrame(context, video, [&](v8::Local<v8::Value> value) {
+    bool handled = handler->OnSharedVideoFrame(
+        browser_, this, new CefV8ContextImpl(isolate, context),
+        new CefV8ValueImpl(isolate, context, value));
+    outcome->data = handled ? Result::kHandled : Result::kUnhandled;
+    return handled;
+  });
+}
+#endif
 
 void CefFrameImpl::SendCommand(const std::string& command) {
   ExecuteOnLocalFrame(
